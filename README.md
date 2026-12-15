@@ -11,6 +11,11 @@ The one to port is `v33-portable`: the same server with its core in strict
 ISO C99 behind a three-function platform interface, 4,124 bytes on x86-64
 and tested on big-endian and 32-bit processors.
 
+For a smaller portable core, see [v34-compact](v34-compact/optimization_log.txt).
+With identical GCC 14.2 flags on x86-64, its code and constants take
+3,733 bytes vs 3,977 for v33. Static RAM falls from 10,333 to 7,033 bytes.
+These are core object sizes. The executable uses the C POSIX adapter.
+
 ## Quick Start
 
 ```bash
@@ -330,6 +335,7 @@ just test-chacha                # independent cipher vectors and boundary tests
 just test-crypto                # P-256 versions' crypto core vs Python references
 just test-asm                   # v32-asm's routines vs Python references
 just test-portable              # v33-portable's core vs the same references, also under ASan + UBSan
+just test-compact               # v34 C99 core, handshake boundaries, sanitizers and OpenSSH
 just test-portable-cross        # ... and on big-endian and 32-bit targets under qemu (large download)
 just test-probes v32-asm        # malformed input against one server process
 just size-report                # table of all built binary sizes
@@ -363,6 +369,7 @@ nano_ssh_server/
 ├── v31-trim/          smallest in C: v30 trimmed by 669 bytes
 ├── v32-asm/           smallest: v31-trim's server in x86-64 assembly
 ├── v33-portable/      the same server with a portable ISO C99 core
+├── v34-compact/       portable core with a shared packet and transcript buffer
 ├── v23-*/             other size experiments (debug-strip, chacha, nolibc, etc.)
 ├── v{8,9,11..15}-*/   intermediate optimization steps (all working)
 ├── docs/              RFC summaries and implementation notes

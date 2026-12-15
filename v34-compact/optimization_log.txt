@@ -1,0 +1,97 @@
+v34-compact
+===========
+
+Portable C99 server based on v33-portable at 4ef30370476584dda82e4a212073b1ff308c6674.
+The default executable uses the existing POSIX adapter. No assembly,
+compiler extensions, architecture-specific source or external crypto
+libraries are required. The core still needs the three platform calls
+in nanossh.h plus memcpy, memset and nonlocal error handling.
+
+Build from the repository root
+------------------------------
+
+    make -C v34-compact
+    make -C v34-compact compare
+    make -C v34-compact test
+    make -C v34-compact sanitize
+    make -C v34-compact probes
+
+The default build uses -Os. The compare target requires GCC with -Oz.
+For a smaller Linux executable use "make -C v34-compact tiny" before
+"make -C v34-compact test probes". This replaces the executable with
+a non-PIE GNU ELF build. Use "make -C v34-compact clean all" to return
+to the default. Tests require Python 3, OpenSSH, sshpass and nc. The
+root shell.nix provides these. Run the network suites sequentially on
+a test host with TCP ports 2222 and 2223 available. The upstream shell
+tests stop existing processes named nano_ssh_server.
+
+Size in bytes on x86-64 Linux, GCC 14.2.0 and GNU binutils 2.44
+----------------------------------------------------------------
+
+                                      v33        v34       saved
+Core code + constants (compare)      3,977      3,733         244  (6.1%)
+Core BSS (compare)                  10,333      7,033       3,300 (31.9%)
+Core text, plain -Os                 5,202      4,872         330
+POSIX ELF, plain -Os                22,032     21,952          80
+POSIX ELF, tiny flags                8,200      8,200           0
+
+Each row uses identical flags and toolchain for both versions. Core
+numbers use GNU size on nanossh.o, including read-only data in text.
+Both cores have zero initialized writable data in the compare build.
+These are section sizes before link-time alignment, excluding the adapter,
+startup code, libc and stack. For plain -Os run "cc -std=c99 -Os -c
+nanossh.c" and "size nanossh.o" in each directory. Build the POSIX pair
+with the same v34 Makefile options, substituting the two v33 source files.
+The tiny ELF is page-aligned and dynamically linked. The smaller code and
+constants fit in the same file layout. The v33 freestanding executable
+uses an assembly platform layer, so its file size is a separate metric.
+
+Implementation
+--------------
+
+* The first client KEXINIT goes straight into the exchange transcript.
+  Its five header bytes are overwritten with the last byte of the server
+  identification and a four-byte length. 336 bytes before the transcript
+  hold the other simultaneous packets. ECDH_INIT is accepted only with
+  a 70-byte payload, so even with 255 bytes of padding the wire length is
+  at most 330. A larger read may overwrite the transcript but ends the
+  connection before it can be used. Deriving keys before reading NEWKEYS
+  releases the entire array for encrypted packets. The client packet limit
+  stays at 4092. The single buffer is 5297 bytes at that limit.
+* One 255-byte table expands at startup into the field moduli and SSH
+  templates. Only fixed data uses this representation. No instructions
+  or peer input are unpacked. The host key in the transcript also begins
+  the reply template. The driver checks every expanded byte independently.
+* Poly1305 uses the existing field interpreter for addition and
+  multiplication. The multiplier and P-256 ladder share bit extraction.
+  SHA constant generation sets bit 2 directly after doubling. The full
+  algorithms, masked scalar selection and whole-request authentication
+  comparison remain in place.
+* The version line must have at least two bytes. Short channel-open
+  messages are rejected before the recipient number is read.
+
+Verification
+------------
+
+The compact GNU/Linux executable passed the repository's three OpenSSH
+tests and the 46-login probe suite. The C driver passed the portable
+differential tests, including the new template and transcript tests,
+at -O2 and with AddressSanitizer and UndefinedBehaviorSanitizer.
+The maximum transcript test checks the ECDSA signature independently
+using the base point as the client public key, then tests rejection of
+an oversized ECDH_INIT. The Python references in test_asm.py are reused
+without building any assembly.
+
+Local tools were OpenSSH 10.0p2, an SSH_ASKPASS wrapper in place of
+sshpass, and a Python socket wrapper in place of nc. Leak detection
+was disabled because LeakSanitizer could not run in the test sandbox.
+No Nix, MCU, 32-bit or big-endian run was performed for this version.
+
+Scope
+-----
+
+This is the repository's single-session "Hello World" demonstration.
+The supplied POSIX adapter listens on all IPv4 interfaces. Use an isolated
+test environment. The fixed credentials, temporary host key, incomplete
+packet validation, unchecked peer curve point and timing limitations
+inherited from v33 make this unsuitable for production.
