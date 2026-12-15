@@ -1,0 +1,125 @@
+v35-slim
+========
+
+The portable C99 core and POSIX adapter build with
+
+    make -C v35-slim
+
+Only the optional Linux x86-64 benchmark uses assembly. It reuses the
+existing v33-portable/net_linux_x86_64.c without changes. All new SSH
+and crypto code is ISO C99. The compiler supplies sqrt in hardware for
+the benchmark. The POSIX build links libm.
+
+Full executable sizes
+---------------------
+
+Linux x86-64, GCC 14.2.0, GNU binutils 2.44, port 2222
+
+    v31-trim, built with its own Makefile                3,438 bytes
+    v35-slim/benchmark/nano_ssh_server                   3,290 bytes
+    v35-slim/posix-small/nano_ssh_server                8,240 bytes
+    v35-slim/nano_ssh_server, default POSIX build       22,104 bytes
+
+The static build saves 148 bytes (4.30%) on this toolchain, and is 136
+bytes below the published GCC 13.3 result for v31. Both static sizes
+count the whole executable, including the ELF header and system calls.
+No runtime libraries, executable compression or external crypto code
+are needed for the static image. The test binary and intermediate ELF
+with symbols are excluded.
+
+    make -C v31-trim clean all CC=gcc
+    make -C v35-slim clean all benchmark CC=gcc
+    wc -c v31-trim/nano_ssh_server v35-slim/benchmark/nano_ssh_server
+
+The posix-small build compiles the same two C files as the default.
+It uses GCC and GNU ld with -z nosectionheader to omit section headers
+and -z noseparate-code to put code and read-only data in one segment.
+Writable data remains separate. It uses the system dynamic loader and
+libc. The default build avoids these toolchain-specific options.
+
+    make -C v35-slim posix-small CC=gcc
+
+Porting trade-offs
+------------------
+
+The core needs 8-bit bytes, uint8_t, uint16_t, uint32_t, int64_t,
+double with at least 53 significant bits and accurate sqrt. Use the
+default floating-point rounding mode. As in v31, square roots of primes
+yield the SHA-256 initial state. Iterating x = sqrt(q / x) yields the
+cube roots for the round constants. Run the independent table checks
+on a new target. For a microcontroller with software floating point,
+v34's integer-only generator may require less linked code.
+
+With the same object flags as v34's compare target on GCC 14.2,
+text plus initialized data drops from 3,733 to 3,416 bytes. BSS rises
+from 7,033 to 7,217 bytes. Those figures exclude the adapter, runtime,
+math library and stack. They are separate from the executable sizes.
+
+    make -C v35-slim compare
+
+On this x86-64 build, adding -fno-math-errno lets GCC inline sqrt
+without a library fallback and brings the v35 object to 3,388 bytes.
+It has no effect on v34. The static benchmark already uses this flag.
+
+    make -C v35-slim compare CPPFLAGS=-fno-math-errno
+
+Changes from v34
+----------------
+
+* The arithmetic interpreter can now read the constant one and all
+  three moduli. Short programs select the modulus, set up the scalar
+  ladder and form m-2 as twice minus one modulo m for inversion.
+  The ladder still masks the result of the addition for each bit.
+  Modular addition reuses the same byte loop for the second pass,
+  adding the modulus back under a mask. The host scalar is copied by
+  adding zero in the interpreter.
+* The 214-byte packed table expands into the low byte of one, the
+  moduli and the SSH templates. Longer matches cross field boundaries.
+  The decoder only reads compiled-in data. Tests compare all fields
+  with independently constructed messages. The last password byte
+  doubles as the authentication failure type. A two-byte back-reference
+  completes its payload.
+* The key derivation loop generates the four 32-byte blocks in order,
+  alternating the two input formats. After signing, the session keys
+  occupy four consecutive slots that the curve ladder no longer needs.
+  The one-time Poly1305 key shares storage with the obsolete nonce.
+* The SHA table contains exactly 64 round constants and eight initial
+  state words. Its generator restarts the prime sequence at index zero.
+  The compression function writes the digest in its final state update.
+  Its 288-byte sliding window moved from the stack to static RAM.
+* The packet paths share one protect routine. Incoming tags are
+  checked before decrypting the payload. ChaCha20 keeps all 20 rounds.
+* The benchmark uses GCC's x32 data model for short pointers and
+  x86-64 instructions. The executable has an ELF64 header and uses
+  ordinary x86-64 Linux system calls. No x32 libc is linked. The inc/
+  headers are limited to this build. The initial call to nanossh_restart
+  switches to the adapter's low-address stack before serving any client.
+  Startup through host-key generation must avoid passing pointers into
+  the kernel's high initial stack. Recheck this on compiler changes.
+* The v33 linker layout now holds the inversion and Poly1305 programs
+  in header fields. The ChaCha constant starts on a 16-byte boundary
+  for aligned vector loads. As in v33 the image uses a single RWX
+  segment. This is a size experiment with fixed credentials and no
+  validation of the peer curve point. Do not deploy it as a secure SSH
+  service.
+
+Verification
+------------
+
+    make -C v35-slim test
+    make -C v35-slim sanitize
+    make -C v35-slim test-posix-small
+    make -C v35-slim test-benchmark
+
+The network tests use ports 2222 and 2223 and stop processes named
+nano_ssh_server. Run them sequentially on a test host. The benchmark
+target runs the same integration tests and malformed-input probes
+against the raw image. Differential and sanitizer checks use the
+hosted C test driver. They cover the crypto routines, packet format,
+packed data and signature over a maximum-size transcript. The packet
+test checks that both sets of session keys survive sending and receiving.
+
+Local runs used OpenSSH 10.0p2 via SSH_ASKPASS and a Python socket
+wrapper in place of sshpass and nc. ASan and UBSan ran with leak
+detection disabled in the sandbox. Nix, MCU, native 32-bit and
+big-endian builds have not been tested for v35.

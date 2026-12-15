@@ -42,7 +42,8 @@ STRICT = ["-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror"]
 def build(cc, cflags, directory):
     exe = str(Path(directory) / "test_bin")
     subprocess.run(shlex.split(cc) + STRICT + shlex.split(cflags) +
-                   [str(SRC / "test_main.c"), "-o", exe], check=True)
+                   [str(SRC / "test_main.c"), "-o", exe] +
+                   (["-lm"] if SRC.name == "v35-slim" else []), check=True)
     return exe
 
 
@@ -74,16 +75,16 @@ def check(label, cc, cflags, run, iters):
         argv = shlex.split(run) + [build(cc, cflags, directory)]
         line = test_asm.run_checks(f"{SRC.name} ({label})", argv, iters)
         more = extra_chacha(argv, iters)
-        if SRC.name == "v34-compact":
+        if SRC.name in ("v34-compact", "v35-slim"):
             import test_compact
-            test_compact.check(argv)
+            test_compact.check(argv, SRC.name)
         print(f"{line}, ChaCha20 any length {more}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="v33-portable",
-                        choices=["v33-portable", "v34-compact"])
+                        choices=["v33-portable", "v34-compact", "v35-slim"])
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--cflags", default="-O2")
     parser.add_argument("--run", default="",

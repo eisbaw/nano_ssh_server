@@ -4,14 +4,19 @@ A minimal SSH-2.0 server intended for microcontrollers. Speaks enough of the
 protocol to authenticate a user and emit a single message ("Hello World"), then
 disconnects. Designed for size, not security.
 
-The smallest working build is **2,393 bytes** (`v32-asm`, fully static,
-zero runtime dependencies, hand-written x86-64 assembly); the smallest in C
-is 3,426 bytes (`v31-trim`), the smallest dynamic one 20 KB (`v23-scratch`).
-The one to port is `v33-portable`: the same server with its core in strict
-ISO C99 behind a three-function platform interface, 4,124 bytes on x86-64
-and tested on big-endian and 32-bit processors.
+The smallest working build is **2,393 bytes** (`v32-asm`, hand-written
+x86-64 assembly). The smallest static build with a C core is **3,290 bytes**
+([v35-slim](v35-slim/optimization_log.txt), GCC 14.2). This optional
+benchmark links a C99 core with v33's existing Linux x86-64 assembly
+adapter. The default v35 build uses C99, POSIX sockets and libm.
+The same C99 and POSIX sources build an **8,240-byte** dynamically
+linked executable with GNU ELF size options (`just posix-slim`).
 
-For a smaller portable core, see [v34-compact](v34-compact/optimization_log.txt).
+For targets without double precision or a square root routine,
+`v33-portable` and `v34-compact` use integer arithmetic throughout.
+v33 has also been tested on big-endian and 32-bit processors.
+
+For the smaller integer-only core, see [v34-compact](v34-compact/optimization_log.txt).
 With identical GCC 14.2 flags on x86-64, its code and constants take
 3,733 bytes vs 3,977 for v33. Static RAM falls from 10,333 to 7,033 bytes.
 These are core object sizes. The executable uses the C POSIX adapter.
@@ -21,6 +26,9 @@ These are core object sizes. The executable uses the C POSIX adapter.
 ```bash
 nix-shell                       # enters dev environment
 just build v32-asm              # smallest: 2,393 bytes, fully static
+just build v35-slim             # portable POSIX server
+just posix-slim                 # smaller POSIX build with GNU ld
+just benchmark-slim             # optional 3,290-byte Linux x86-64 image
 just run v32-asm                # listens on 2222
 ssh -p 2222 user@localhost      # password: password123
 ```
@@ -40,16 +48,18 @@ smallest first. Run `just size-report` to regenerate.
 | Version      | Bytes   | Size   | Linkage                | Notes                                |
 |--------------|---------|--------|------------------------|--------------------------------------|
 | v32-asm      |   2,393 | 2.3 KB | static, no libc        | Smallest: v31-trim's server in hand-written x86-64 assembly |
-| v31-trim     |   3,426 | 3.3 KB | static, no libc        | Smallest in C: shorter channel phase, string-instruction copies, data in place |
+| v35-slim     |   3,290 | 3.2 KB | static, no libc        | Optional benchmark with v33 Linux adapter, C99 core and hardware sqrt |
+| v31-trim     |   3,426 | 3.3 KB | static, no libc        | Shorter channel phase, string-instruction copies, data in place |
 | v30-chacha   |   4,095 | 4.0 KB | static, no libc        | Shared ChaCha20 add/XOR/rotate step |
 | v29-p256     |   4,118 | 4.0 KB | static, no libc        | P-256 key exchange and host key on one modular multiplier |
 | v33-portable |   4,124 | 4.0 KB | static, no libc        | Portable: the same server with an ISO C99 core, no assembly or extensions in it |
 | v28-chapoly  |   7,975 | 7.8 KB | static, no libc        | chacha20-poly1305 on the Ed25519 field arithmetic |
+| v35-slim (POSIX) | 8,240 | 8.0 KB | dynamic, glibc      | C99 core and POSIX adapter with GNU ELF size options |
 | v27-onecurve |   9,946 | 9.7 KB | static, no libc        | One Curve25519 implementation for KEX and signing |
 | v26-genk     |  12,074 |  12 KB | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
 | v25-pack     |  14,576 |  14 KB | static, no libc        | v23-min + computed AES S-box + packed exchange hash |
 | v23-min      |  14,800 |  14 KB | static, no libc        | from-scratch main + freestanding syscalls |
-| v23-scratch  |  20,688 |  20 KB | dynamic, glibc         | Smallest dynamic: from-scratch 378-line main |
+| v23-scratch  |  20,688 |  20 KB | dynamic, glibc         | From-scratch 378-line main |
 | v22-c25519   |  25,272 |  25 KB | dynamic, glibc         | c25519 ladder, libc only             |
 | v17-from14   |  25,248 |  24 KB | dynamic, glibc+libsodium | Smaller on disk, but needs libsodium at runtime |
 | v20-opt      |  41,288 |  40 KB | dynamic, glibc         | Compiler + linker optimizations      |
@@ -58,6 +68,12 @@ smallest first. Run `just size-report` to regenerate.
 | v21-static   |  54,344 |  53 KB | static, musl           | Curve25519-donna, zero runtime deps  |
 | v17-static2  |  71,456 |  69 KB | static, musl           | v17-from14 sources, built static     |
 | v0-vanilla   | 118,496 | 115 KB | dynamic, libsodium+SSL | Baseline reference, readable code    |
+
+For the two v35 rows, measure `v35-slim/benchmark/nano_ssh_server`
+and `v35-slim/posix-small/nano_ssh_server` respectively. Run
+`just size-report` to see each built variant. With GCC 14.2 and
+binutils 2.44, rebuilding v31 gave 3,438 bytes, so v35 saves 148 bytes
+on the same toolchain. The v31 entry above is its published GCC 13.3 size.
 
 Exact byte counts vary a little with the toolchain. `v29-p256`'s 4,118,
 `v28-chapoly`'s 7,975, `v27-onecurve`'s 9,946 and `v26-genk`'s 12,074 were
@@ -336,6 +352,9 @@ just test-crypto                # P-256 versions' crypto core vs Python referenc
 just test-asm                   # v32-asm's routines vs Python references
 just test-portable              # v33-portable's core vs the same references, also under ASan + UBSan
 just test-compact               # v34 C99 core, handshake boundaries, sanitizers and OpenSSH
+just test-slim                  # v35 POSIX, crypto, sanitizers and OpenSSH
+just test-slim-posix-small      # OpenSSH and probes against the small POSIX build
+just test-slim-benchmark        # OpenSSH and probes against the raw ELF
 just test-portable-cross        # ... and on big-endian and 32-bit targets under qemu (large download)
 just test-probes v32-asm        # malformed input against one server process
 just size-report                # table of all built binary sizes
@@ -358,7 +377,7 @@ nano_ssh_server/
 ├── v21-static/        Curve25519-donna musl static
 ├── v22-c25519/        c25519 ladder, dynamic, libc-only
 ├── v22-static/        c25519 ladder, musl static
-├── v23-scratch/       smallest dynamic: from-scratch 378-line main
+├── v23-scratch/       from-scratch 378-line main
 ├── v23-min/           scratch main + freestanding, no libc
 ├── v25-pack/          v23-min + computed S-box + packed hash
 ├── v26-genk/          v25-pack + generated constants + ELF golf
@@ -366,10 +385,11 @@ nano_ssh_server/
 ├── v28-chapoly/       chacha20-poly1305 on the Ed25519 field arithmetic
 ├── v29-p256/          P-256 on one modular multiplier
 ├── v30-chacha/        shared ChaCha20 round step
-├── v31-trim/          smallest in C: v30 trimmed by 669 bytes
+├── v31-trim/          v30 trimmed by 669 bytes
 ├── v32-asm/           smallest: v31-trim's server in x86-64 assembly
 ├── v33-portable/      the same server with a portable ISO C99 core
 ├── v34-compact/       portable core with a shared packet and transcript buffer
+├── v35-slim/          C99 core with optional Linux x86-64 size benchmark
 ├── v23-*/             other size experiments (debug-strip, chacha, nolibc, etc.)
 ├── v{8,9,11..15}-*/   intermediate optimization steps (all working)
 ├── docs/              RFC summaries and implementation notes
