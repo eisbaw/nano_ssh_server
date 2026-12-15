@@ -115,6 +115,10 @@ test-portable:
     @python3 tests/test_portable.py
     @python3 tests/test_portable.py --sanitize
 
+# Portable v34 checks, including the shared packet and transcript buffer
+test-compact:
+    @make -C v34-compact test sanitize probes
+
 # The same on big-endian and 32-bit targets (cross compilers and qemu from v33-portable/cross.nix; large download)
 test-portable-cross:
     @bash v33-portable/test_cross.sh

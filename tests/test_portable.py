@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Differential test of v33-portable's core against independent references.
+"""Differential test of the portable cores against independent references.
 
-v33-portable/test_main.c includes the core (nanossh.c) and answers the
+Each version’s test_main.c includes the core (nanossh.c) and answers the
 requests that v32-asm's test build answers, so the checks are those of
 tests/test_asm.py - the generated SHA-256 constants, SHA-256, ChaCha20,
 Poly1305, the modular arithmetic under all three moduli, P-256 scalar
@@ -72,13 +72,18 @@ def extra_chacha(argv, iters):
 def check(label, cc, cflags, run, iters):
     with tempfile.TemporaryDirectory(prefix="nano-portable-") as directory:
         argv = shlex.split(run) + [build(cc, cflags, directory)]
-        line = test_asm.run_checks(f"v33-portable ({label})", argv, iters)
+        line = test_asm.run_checks(f"{SRC.name} ({label})", argv, iters)
         more = extra_chacha(argv, iters)
+        if SRC.name == "v34-compact":
+            import test_compact
+            test_compact.check(argv)
         print(f"{line}, ChaCha20 any length {more}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", default="v33-portable",
+                        choices=["v33-portable", "v34-compact"])
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--cflags", default="-O2")
     parser.add_argument("--run", default="",
@@ -88,6 +93,7 @@ if __name__ == "__main__":
                         help="build with AddressSanitizer and UBSan")
     parser.add_argument("--iters", type=int, default=100)
     args = parser.parse_args()
+    SRC = ROOT / args.version
     cflags = args.cflags
     label = args.label or f"{args.cc} {cflags}"
     if args.sanitize:
