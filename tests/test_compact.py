@@ -1,4 +1,4 @@
-"""Regression checks for v34's packed data and shared handshake buffer."""
+"""Regression checks for v34 and v35's packed data and shared handshake buffer."""
 import hashlib
 import struct
 import subprocess
@@ -31,7 +31,7 @@ def payload(wire):
     return body[1:-body[0]], wire
 
 
-def check(argv):
+def check(argv, version_name="v34-compact"):
     def call(data):
         return subprocess.run(argv, input=data, capture_output=False,
                               stdout=subprocess.PIPE, check=True, timeout=120).stdout
@@ -46,10 +46,12 @@ def check(argv):
     moduli = b"".join(m.to_bytes(32, "big") for m in (ref.P, ref.N, ref.PP))
     auth = (b"2" + string(b"user") + string(b"ssh-connection") +
             string(b"password") + b"\0" + string(b"password123"))
+    # v35 uses the final '3' (0x33) of the password as USERAUTH_FAILURE.
+    failure = string(b"password") + b"\0" if version_name == "v35-slim" else b""
     session = (b"\x11\x5b" + bytes(8) + u32(32768) + u32(16384) +
                b"\x16\x5e" + bytes(4) + string(b"Hello World\r\n") +
                b"\x05\x61" + bytes(4))
-    expected = (string(version) + b"\r\n" + moduli + auth + session +
+    expected = (string(version) + b"\r\n" + moduli + auth + failure + session +
                 string(kex) + ks + point + ks[:31])
     assert call(b"B") == expected, "packed template"
 
@@ -91,4 +93,4 @@ def check(argv):
     assert wire.startswith(banner)
     _, rest = payload(wire[len(banner):])
     assert not rest, "unexpected reply to oversized ECDH_INIT"
-    print("v34-compact: PASS - template, maximum transcript, oversized ECDH_INIT")
+    print("Packed data: PASS - template, maximum transcript, oversized ECDH_INIT")

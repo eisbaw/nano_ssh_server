@@ -119,7 +119,26 @@ test-portable:
 test-compact:
     @make -C v34-compact test sanitize probes
 
-# The same on big-endian and 32-bit targets (cross compilers and qemu from v33-portable/cross.nix; large download)
+# C99 and POSIX, optimized for size with GNU ELF tools
+posix-slim:
+	@make -C v35-slim posix-small
+
+test-slim-posix-small:
+	@make -C v35-slim test-posix-small
+
+# Build the v35 static image with the Linux x86-64 adapter from v33
+benchmark-slim:
+    @make -C v35-slim benchmark
+
+# Test the default C99 and POSIX server
+test-slim:
+    @make -C v35-slim test sanitize
+
+# Run OpenSSH and malformed-input tests on the measured static image
+test-slim-benchmark:
+    @make -C v35-slim test-benchmark
+
+# Test v33 on big-endian and 32-bit targets (cross compilers and qemu from v33-portable/cross.nix; large download)
 test-portable-cross:
     @bash v33-portable/test_cross.sh
 
@@ -147,9 +166,9 @@ size-report:
     @echo "======================================"
     @printf "%-20s %15s %15s\n" "Version" "Size (bytes)" "Size (KB)"
     @echo "--------------------------------------"
-    @for dir in v*-*/; do \
+    @for dir in v*-*/ v35-slim/benchmark/ v35-slim/posix-small/; do \
         if [ -f "$dir/nano_ssh_server" ]; then \
-            version=$(basename "$dir"); \
+            version=${dir%/}; \
             size=$(stat -c%s "$dir/nano_ssh_server" 2>/dev/null || stat -f%z "$dir/nano_ssh_server" 2>/dev/null); \
             kb=$(echo "scale=2; $size/1024" | bc); \
             printf "%-20s %15s %15s\n" "$version" "$size" "$kb"; \
