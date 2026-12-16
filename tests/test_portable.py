@@ -43,7 +43,7 @@ def build(cc, cflags, directory):
     exe = str(Path(directory) / "test_bin")
     subprocess.run(shlex.split(cc) + STRICT + shlex.split(cflags) +
                    [str(SRC / "test_main.c"), "-o", exe] +
-                   (["-lm"] if SRC.name == "v35-slim" else []), check=True)
+                   (["-lm"] if SRC.name in ("v35-slim", "v36-lean") else []), check=True)
     return exe
 
 
@@ -70,21 +70,47 @@ def extra_chacha(argv, iters):
     return cases
 
 
+def check_low_ram(argv):
+    """Verify the 1400-byte post-KEXINIT cap and full streaming handshake."""
+    import test_compact
+    test_compact.check(argv, "v36-lean")
+    key = bytes(range(64))
+    seq = 3
+
+    def call(data):
+        return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
+                              check=True, timeout=30).stdout
+
+    # A payload of 1395 fits in a 1400-byte encrypted body. The next
+    # byte forces another eight-byte block, which the reader must reject.
+    for n in (1395, 1396):
+        payload = b"x" * n
+        req = b"A" + key + struct.pack("<II", seq, n) + payload
+        wire = call(req)
+        assert test_asm.open_packet(key, seq, wire) == payload
+        expected = struct.pack("<I", n) + payload if n == 1395 else b""
+        assert call(req + wire) == wire + expected, f"buffer limit at {n}"
+    print("Low RAM: PASS - 1400-byte packet accepted, 1408 rejected")
+
+
 def check(label, cc, cflags, run, iters):
     with tempfile.TemporaryDirectory(prefix="nano-portable-") as directory:
         argv = shlex.split(run) + [build(cc, cflags, directory)]
         line = test_asm.run_checks(f"{SRC.name} ({label})", argv, iters)
         more = extra_chacha(argv, iters)
-        if SRC.name in ("v34-compact", "v35-slim"):
+        if SRC.name in ("v34-compact", "v35-slim", "v36-lean"):
             import test_compact
             test_compact.check(argv, SRC.name)
         print(f"{line}, ChaCha20 any length {more}")
+        if SRC.name == "v36-lean":
+            low = build(cc, cflags + " -DNANOSSH_BUFFERED_MAX=1400", directory)
+            check_low_ram(shlex.split(run) + [low])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="v33-portable",
-                        choices=["v33-portable", "v34-compact", "v35-slim"])
+                        choices=["v33-portable", "v34-compact", "v35-slim", "v36-lean"])
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--cflags", default="-O2")
     parser.add_argument("--run", default="",

@@ -1,0 +1,91 @@
+v36-lean — smaller working memory for v35's C99 server
+======================================================
+
+Portable core, x86-64 GCC 14.2, binutils 2.44
+---------------------------------------------
+
+Run "just compare-lean" or "make -C v36-lean compare" from the repository
+root. All three builds use the same flags and the same platform ABI.
+
+                         text   data    bss   code + constants   static RAM
+v35-slim                 3395     21   7217               3416         7238
+v36-lean                 3582     21   5796               3603         5817
+v36-lean low RAM         3590     21   3128               3611         3149
+
+All numbers are bytes. Initialized data occupies both image and RAM.
+These objects exclude the adapter, runtime and stack. The core allocates
+no heap. Budget for the target's setjmp implementation, double precision
+and accurate sqrt as in v35. Remeasure with the target compiler.
+
+The default saves 1,421 bytes of static RAM for 187 bytes of extra code
+and constants. It retains the 4,092-byte SSH packet_length limit.
+The low-RAM build saves 4,089 bytes for 195 extra bytes. It streams the
+same initial KEXINIT but caps subsequent buffered input at 1,400 bytes.
+A larger packet at that stage ends the session. After the greeting the
+server just drains input, so a long exec request can still pass.
+
+How the buffer shrank
+---------------------
+
+v35 stored the whole exchange transcript. v36 feeds the identification
+strings, length and client KEXINIT payload to SHA-256 in 320-byte chunks.
+The first 280 bytes can hold both maximum-length client identification
+and the server identification with their lengths and the payload length.
+Each full chunk is five SHA blocks. Only the unfinished chunk, eight hash
+words and byte count survive. Padding on the SSH packet is discarded.
+The byte count resets on every new connection, including after a short read.
+
+During key exchange the arena holds the following, in bytes.
+
+    544   SHA-256 working words and schedule, also used for short packets
+    320   transcript chunk
+    277   server KEXINIT and host key, including lengths
+    138   two encoded points
+     37   maximum encoded shared secret
+     32   exchange hash
+     33   key derivation suffix
+     72   maximum SHA padding
+   ----
+   1453   rounds to 1,456 for word alignment
+
+A valid ECDH_INIT fits within the 544-byte prefix even with 255 bytes of
+padding. A larger payload is rejected before the transcript is read again.
+After key derivation the whole arena can hold one packet. Reserve the
+larger of 1,456 bytes and the buffered limit plus 32 bytes for length,
+padding and tag, rounded to four bytes. This gives 4,124 or 1,456 bytes.
+A smaller packet limit than 1,400 would save no further space.
+
+Builds and checks
+-----------------
+
+    make -C v36-lean                 C99 core and v35 POSIX adapter
+    make -C v36-lean low-ram         same with NANOSSH_BUFFERED_MAX=1400
+    make -C v36-lean posix-small     GNU ELF options, 8,240 bytes with glibc
+    just test-lean                   all network suites and core checks
+
+The POSIX builds use no hand-written assembly. The tests compare the
+crypto with Python references, verify signatures at transcript lengths
+639, 640 and 641 before appending server fields and at maximum KEXINIT,
+and check oversized ECDH_INIT rejection. The low-RAM tests also exercise
+1,400- and 1,408-byte encrypted bodies. Run make -C v36-lean sanitize
+for ASan and UBSan. As in v35, this is a demonstration server with fixed
+credentials and no peer point validation.
+
+Optional Linux x86-64 benchmark
+-------------------------------
+
+"just benchmark-lean" reuses v33's assembly adapter and v35's x32 data
+model in an ELF64 image with one RWX segment. With GCC 14.2 the file
+grows from 3,290 to 3,473 bytes. The linked .bss decreases from 23,446
+to 6,699 bytes including alignment and a private stack for later logins.
+The v36 benchmark alone selects 1,024 bytes instead of 16,384. Inspect
+benchmark/*.su after linking. GCC reports 48 bytes for serve_loop, 16
+for send_packet, 48 for protect and 144 for chacha. These are frame
+estimates. Recheck stack requirements if changing compiler or code.
+
+The linker keeps frequently accessed state together and puts the packet
+arena last. "just ram-report" samples resident anonymous Linux pages
+over two OpenSSH logins per start. The ten v36 peaks in KiB were
+12, 12, 16, 12, 12, 12, 16, 20, 12, 12. The highest was 20 versus 24
+for v35. Page placement, sampling and the workload affect this result.
+Use the core comparison above for static storage on an embedded target.
