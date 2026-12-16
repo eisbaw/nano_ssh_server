@@ -4,6 +4,12 @@ A minimal SSH-2.0 server intended for microcontrollers. Speaks enough of the
 protocol to authenticate a user and emit a single message ("Hello World"), then
 disconnects. Designed for size, not security.
 
+For a balance of code size and RAM, start with [v36-lean](v36-lean/optimization_log.txt).
+Its portable C99 core uses **5,817 bytes of static RAM** with the same
+4,092-byte packet limit as v35. The [low-RAM build](#code-size-and-ram)
+uses **3,149 bytes** by limiting packets after the initial KEXINIT.
+Both build with a C POSIX adapter and no hand-written assembly.
+
 The smallest working build is **2,393 bytes** (`v32-asm`, hand-written
 x86-64 assembly). The smallest static build with a C core is **3,290 bytes**
 ([v35-slim](v35-slim/optimization_log.txt), GCC 14.2). This optional
@@ -26,23 +32,49 @@ These are core object sizes. The executable uses the C POSIX adapter.
 ```bash
 nix-shell                       # enters dev environment
 just build v32-asm              # smallest: 2,393 bytes, fully static
-just build v35-slim             # portable POSIX server
+just build v36-lean             # portable POSIX server
+just compare-lean               # code and static RAM for v35 and both v36 profiles
+just benchmark-lean             # optional 3,473-byte Linux x86-64 image
 just posix-slim                 # smaller POSIX build with GNU ld
 just benchmark-slim             # optional 3,290-byte Linux x86-64 image
-just run v32-asm                # listens on 2222
+just run v36-lean               # listens on 2222
 ssh -p 2222 user@localhost      # password: password123
 ```
 
-For another processor or operating system, start from `v33-portable`:
-`cc -O2 nanossh.c net_posix.c` is the whole server on anything with
-sockets, and `nanossh.h` says what a platform without them has to provide.
+For a different platform, [nanossh.h](v36-lean/nanossh.h) describes the
+three functions the core needs for I/O and randomness. On platforms without
+double precision or an accurate square root, see the integer-only versions above.
 
 Outside Nix: `apt install gcc make just openssh-client sshpass libsodium-dev`.
+
+## Code size and RAM
+
+v36 hashes the client's algorithm list in 320-byte chunks. Once key
+exchange finishes, encrypted packets reuse the SHA-256 workspace and
+transcript buffer. The full-limit build trades 187 extra bytes of code
+and constants for 1,421 fewer bytes of static RAM in the portable core.
+
+| Portable core | Code + constants (B) | Static RAM (B) | Initial KEXINIT limit (B) | Later packet limit (B) |
+|---|---:|---:|---:|---:|
+| v35-slim | 3,416 | 7,238 | 4,092 | 4,092 |
+| v36-lean | 3,603 | 5,817 | 4,092 | 4,092 |
+| v36-lean low RAM | 3,611 | 3,149 | 4,092 | 1,400 |
+
+Run `just compare-lean` to build all three objects with identical GCC
+size flags. On x86-64 with GCC 14.2, code plus constants counts
+`text + data`, and static RAM counts `data + bss`. Initialized data
+needs space in both. Budget separately for the stack, platform adapter
+and runtime. The limits refer to SSH's `packet_length` field.
+
+Use `make -C v36-lean low-ram` when the client can keep later packets
+within 1,400 bytes. A larger packet in the buffered phase ends the
+connection. The default retains the full limit. See the [build notes](v36-lean/optimization_log.txt)
+for the workspace layout, compiler requirements and tests.
 
 ## Versions
 
 The repository keeps each optimization step as its own directory so the size
-progression is reproducible. The table lists the production-ready builds, sorted
+progression is reproducible. The table lists selected builds, sorted
 smallest first. Run `just size-report` to check binary sizes.
 
 | Version      | Bytes   | Size   | Peak data RAM (KiB) | Linkage                | Notes                                |
@@ -50,18 +82,19 @@ smallest first. Run `just size-report` to check binary sizes.
 | v32-asm      |   2,393 | 2.3 KB |                  28 | static, no libc        | Smallest: v31-trim's server in hand-written x86-64 assembly |
 | v35-slim     |   3,290 | 3.2 KB |                  24 | static, no libc        | Optional benchmark with v33 Linux adapter, C99 core and hardware sqrt |
 | v31-trim     |   3,426 | 3.3 KB |                  32 | static, no libc        | Shorter channel phase, string-instruction copies, data in place |
+| v36-lean     |   3,473 | 3.4 KB |                  20 | static, no libc        | Streaming KEXINIT, shared SHA and packet storage, v33 Linux adapter |
 | v30-chacha   |   4,095 | 4.0 KB |                  24 | static, no libc        | Shared ChaCha20 add/XOR/rotate step |
 | v29-p256     |   4,118 | 4.0 KB |                  28 | static, no libc        | P-256 key exchange and host key on one modular multiplier |
 | v33-portable |   4,124 | 4.0 KB |                  28 | static, no libc        | Portable: the same server with an ISO C99 core, no assembly or extensions in it |
 | v28-chapoly  |   7,975 | 7.8 KB |                  28 | static, no libc        | chacha20-poly1305 on the Ed25519 field arithmetic |
 | v35-slim (POSIX) | 8,240 | 8.0 KB |                 104 | dynamic, glibc      | C99 core and POSIX adapter with GNU ELF size options |
 | v27-onecurve |   9,946 | 9.7 KB |                  24 | static, no libc        | One Curve25519 implementation for KEX and signing |
-| v26-genk     |  12,074 |  12 KB |                  28 | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
+| v26-genk     |  12,074 |  12 KB |                   — | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
 | v25-pack     |  14,576 |  14 KB |                   — | static, no libc        | v23-min + computed AES S-box + packed exchange hash |
 | v23-min      |  14,800 |  14 KB |                   — | static, no libc        | from-scratch main + freestanding syscalls |
 | v23-scratch  |  20,688 |  20 KB |                   — | dynamic, glibc         | From-scratch 378-line main |
-| v22-c25519   |  25,272 |  25 KB |                   — | dynamic, glibc         | c25519 ladder, libc only             |
 | v17-from14   |  25,248 |  24 KB |                   — | dynamic, glibc+libsodium | Smaller on disk, but needs libsodium at runtime |
+| v22-c25519   |  25,272 |  25 KB |                   — | dynamic, glibc         | c25519 ladder, libc only             |
 | v20-opt      |  41,288 |  40 KB |                   — | dynamic, glibc         | Compiler + linker optimizations      |
 | v19-donna    |  45,720 |  44 KB |                   — | dynamic, glibc         | Curve25519-donna implementation      |
 | v22-static   |  51,008 |  50 KB |                   — | static, musl           | c25519 ladder, zero runtime deps     |
@@ -70,7 +103,7 @@ smallest first. Run `just size-report` to check binary sizes.
 | v0-vanilla   | 118,496 | 115 KB |                   — | dynamic, libsodium+SSL | Baseline reference, readable code    |
 
 **Peak data RAM** is the highest sampled value of `Anonymous` in the
-server’s `/proc/PID/smaps_rollup` across ten fresh starts per build.
+server’s `/proc/PID/smaps_rollup` across ten fresh starts for each of the ten smallest entries.
 [The script](tests/measure_ram.py) samples about every millisecond from
 startup through two successful OpenSSH logins. Some versions switch
 stacks after the first connection. A dash means unmeasured.
@@ -85,6 +118,11 @@ Reproduce with `just ram-report` on an isolated Linux x86-64 host with port
 2222 free. The run used 4 KiB pages, GCC 14.2, binutils 2.44, glibc 2.41
 and OpenSSH 10.0p2. The script prints the rebuilt file sizes. The Bytes
 column retains the published sizes.
+
+The v36 row measures `v36-lean/benchmark/nano_ssh_server` at the full
+packet limit. It uses 183 more file bytes than v35 and peaked at 20 KiB
+versus 24 KiB in this run. Both static benchmarks use v33’s existing
+Linux x86-64 assembly adapter. The v36 POSIX size build is 8,240 bytes.
 
 For the two v35 rows, measure `v35-slim/benchmark/nano_ssh_server`
 and `v35-slim/posix-small/nano_ssh_server` respectively. Run
@@ -369,6 +407,7 @@ just test-crypto                # P-256 versions' crypto core vs Python referenc
 just test-asm                   # v32-asm's routines vs Python references
 just test-portable              # v33-portable's core vs the same references, also under ASan + UBSan
 just test-compact               # v34 C99 core, handshake boundaries, sanitizers and OpenSSH
+just test-lean                  # v36 portable, low RAM, static, POSIX size build and sanitizers
 just test-slim                  # v35 POSIX, crypto, sanitizers and OpenSSH
 just test-slim-posix-small      # OpenSSH and probes against the small POSIX build
 just test-slim-benchmark        # OpenSSH and probes against the raw ELF
@@ -407,6 +446,7 @@ nano_ssh_server/
 ├── v33-portable/      the same server with a portable ISO C99 core
 ├── v34-compact/       portable core with a shared packet and transcript buffer
 ├── v35-slim/          C99 core with optional Linux x86-64 size benchmark
+├── v36-lean/          C99 core with streamed key exchange and shared storage
 ├── v23-*/             other size experiments (debug-strip, chacha, nolibc, etc.)
 ├── v{8,9,11..15}-*/   intermediate optimization steps (all working)
 ├── docs/              RFC summaries and implementation notes

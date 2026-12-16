@@ -138,6 +138,22 @@ test-slim:
 test-slim-benchmark:
     @make -C v35-slim test-benchmark
 
+# Compare portable core sizes with identical flags, including both v36 profiles
+compare-lean:
+    @make -C v36-lean compare
+
+# Optional Linux x86-64 static benchmark
+benchmark-lean:
+    @make -C v36-lean benchmark
+
+# The network suites share ports 2222 and 2223
+test-lean:
+    @make -C v36-lean test
+    @make -C v36-lean test-low
+    @make -C v36-lean test-benchmark
+    @make -C v36-lean test-posix-small
+    @make -C v36-lean sanitize
+
 # Test v33 on big-endian and 32-bit targets (cross compilers and qemu from v33-portable/cross.nix; large download)
 test-portable-cross:
     @bash v33-portable/test_cross.sh
@@ -170,7 +186,7 @@ size-report:
     @echo "======================================"
     @printf "%-20s %15s %15s\n" "Version" "Size (bytes)" "Size (KB)"
     @echo "--------------------------------------"
-    @for dir in v*-*/ v35-slim/benchmark/ v35-slim/posix-small/; do \
+    @for dir in v*-*/ v35-slim/benchmark/ v35-slim/posix-small/ v36-lean/benchmark/ v36-lean/posix-small/ v36-lean/low-ram/; do \
         if [ -f "$dir/nano_ssh_server" ]; then \
             version=${dir%/}; \
             size=$(stat -c%s "$dir/nano_ssh_server" 2>/dev/null || stat -f%z "$dir/nano_ssh_server" 2>/dev/null); \
