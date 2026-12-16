@@ -43,31 +43,48 @@ Outside Nix: `apt install gcc make just openssh-client sshpass libsodium-dev`.
 
 The repository keeps each optimization step as its own directory so the size
 progression is reproducible. The table lists the production-ready builds, sorted
-smallest first. Run `just size-report` to regenerate.
+smallest first. Run `just size-report` to check binary sizes.
 
-| Version      | Bytes   | Size   | Linkage                | Notes                                |
-|--------------|---------|--------|------------------------|--------------------------------------|
-| v32-asm      |   2,393 | 2.3 KB | static, no libc        | Smallest: v31-trim's server in hand-written x86-64 assembly |
-| v35-slim     |   3,290 | 3.2 KB | static, no libc        | Optional benchmark with v33 Linux adapter, C99 core and hardware sqrt |
-| v31-trim     |   3,426 | 3.3 KB | static, no libc        | Shorter channel phase, string-instruction copies, data in place |
-| v30-chacha   |   4,095 | 4.0 KB | static, no libc        | Shared ChaCha20 add/XOR/rotate step |
-| v29-p256     |   4,118 | 4.0 KB | static, no libc        | P-256 key exchange and host key on one modular multiplier |
-| v33-portable |   4,124 | 4.0 KB | static, no libc        | Portable: the same server with an ISO C99 core, no assembly or extensions in it |
-| v28-chapoly  |   7,975 | 7.8 KB | static, no libc        | chacha20-poly1305 on the Ed25519 field arithmetic |
-| v35-slim (POSIX) | 8,240 | 8.0 KB | dynamic, glibc      | C99 core and POSIX adapter with GNU ELF size options |
-| v27-onecurve |   9,946 | 9.7 KB | static, no libc        | One Curve25519 implementation for KEX and signing |
-| v26-genk     |  12,074 |  12 KB | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
-| v25-pack     |  14,576 |  14 KB | static, no libc        | v23-min + computed AES S-box + packed exchange hash |
-| v23-min      |  14,800 |  14 KB | static, no libc        | from-scratch main + freestanding syscalls |
-| v23-scratch  |  20,688 |  20 KB | dynamic, glibc         | From-scratch 378-line main |
-| v22-c25519   |  25,272 |  25 KB | dynamic, glibc         | c25519 ladder, libc only             |
-| v17-from14   |  25,248 |  24 KB | dynamic, glibc+libsodium | Smaller on disk, but needs libsodium at runtime |
-| v20-opt      |  41,288 |  40 KB | dynamic, glibc         | Compiler + linker optimizations      |
-| v19-donna    |  45,720 |  44 KB | dynamic, glibc         | Curve25519-donna implementation      |
-| v22-static   |  51,008 |  50 KB | static, musl           | c25519 ladder, zero runtime deps     |
-| v21-static   |  54,344 |  53 KB | static, musl           | Curve25519-donna, zero runtime deps  |
-| v17-static2  |  71,456 |  69 KB | static, musl           | v17-from14 sources, built static     |
-| v0-vanilla   | 118,496 | 115 KB | dynamic, libsodium+SSL | Baseline reference, readable code    |
+| Version      | Bytes   | Size   | Peak data RAM (KiB) | Linkage                | Notes                                |
+|--------------|---------|--------|--------------------:|------------------------|--------------------------------------|
+| v32-asm      |   2,393 | 2.3 KB |                  28 | static, no libc        | Smallest: v31-trim's server in hand-written x86-64 assembly |
+| v35-slim     |   3,290 | 3.2 KB |                  24 | static, no libc        | Optional benchmark with v33 Linux adapter, C99 core and hardware sqrt |
+| v31-trim     |   3,426 | 3.3 KB |                  32 | static, no libc        | Shorter channel phase, string-instruction copies, data in place |
+| v30-chacha   |   4,095 | 4.0 KB |                  24 | static, no libc        | Shared ChaCha20 add/XOR/rotate step |
+| v29-p256     |   4,118 | 4.0 KB |                  28 | static, no libc        | P-256 key exchange and host key on one modular multiplier |
+| v33-portable |   4,124 | 4.0 KB |                  28 | static, no libc        | Portable: the same server with an ISO C99 core, no assembly or extensions in it |
+| v28-chapoly  |   7,975 | 7.8 KB |                  28 | static, no libc        | chacha20-poly1305 on the Ed25519 field arithmetic |
+| v35-slim (POSIX) | 8,240 | 8.0 KB |                 104 | dynamic, glibc      | C99 core and POSIX adapter with GNU ELF size options |
+| v27-onecurve |   9,946 | 9.7 KB |                  24 | static, no libc        | One Curve25519 implementation for KEX and signing |
+| v26-genk     |  12,074 |  12 KB |                  28 | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
+| v25-pack     |  14,576 |  14 KB |                   — | static, no libc        | v23-min + computed AES S-box + packed exchange hash |
+| v23-min      |  14,800 |  14 KB |                   — | static, no libc        | from-scratch main + freestanding syscalls |
+| v23-scratch  |  20,688 |  20 KB |                   — | dynamic, glibc         | From-scratch 378-line main |
+| v22-c25519   |  25,272 |  25 KB |                   — | dynamic, glibc         | c25519 ladder, libc only             |
+| v17-from14   |  25,248 |  24 KB |                   — | dynamic, glibc+libsodium | Smaller on disk, but needs libsodium at runtime |
+| v20-opt      |  41,288 |  40 KB |                   — | dynamic, glibc         | Compiler + linker optimizations      |
+| v19-donna    |  45,720 |  44 KB |                   — | dynamic, glibc         | Curve25519-donna implementation      |
+| v22-static   |  51,008 |  50 KB |                   — | static, musl           | c25519 ladder, zero runtime deps     |
+| v21-static   |  54,344 |  53 KB |                   — | static, musl           | Curve25519-donna, zero runtime deps  |
+| v17-static2  |  71,456 |  69 KB |                   — | static, musl           | v17-from14 sources, built static     |
+| v0-vanilla   | 118,496 | 115 KB |                   — | dynamic, libsodium+SSL | Baseline reference, readable code    |
+
+**Peak data RAM** is the highest sampled value of `Anonymous` in the
+server’s `/proc/PID/smaps_rollup` across ten fresh starts per build.
+[The script](tests/measure_ram.py) samples about every millisecond from
+startup through two successful OpenSSH logins. Some versions switch
+stacks after the first connection. A dash means unmeasured.
+
+This counts resident anonymous pages, including touched stack and BSS,
+private copies of file-backed pages and the POSIX build’s libc and loader
+data. It excludes clean file-backed code and the SSH client. Page placement
+can change the result between runs, and sampling can miss brief peaks.
+These Linux measurements are unsuitable for sizing an MCU’s RAM precisely.
+
+Reproduce with `just ram-report` on an isolated Linux x86-64 host with port
+2222 free. The run used 4 KiB pages, GCC 14.2, binutils 2.44, glibc 2.41
+and OpenSSH 10.0p2. The script prints the rebuilt file sizes. The Bytes
+column retains the published sizes.
 
 For the two v35 rows, measure `v35-slim/benchmark/nano_ssh_server`
 and `v35-slim/posix-small/nano_ssh_server` respectively. Run
