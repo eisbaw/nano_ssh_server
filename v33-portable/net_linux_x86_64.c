@@ -111,7 +111,10 @@ void serve_loop(void)
 /* Nothing on the stack is needed again, so there is no unwinding: the
  * stack pointer goes back to the top of a stack of our own (8 off a
  * multiple of 16, as on entry to any function). */
-static unsigned char stack[16384] __attribute__((aligned(16)));
+#ifndef NANOSSH_STACK_BYTES
+#define NANOSSH_STACK_BYTES 16384
+#endif
+static unsigned char stack[NANOSSH_STACK_BYTES] __attribute__((aligned(16)));
 
 __attribute__((noreturn))
 void nanossh_restart(void)

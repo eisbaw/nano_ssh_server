@@ -14,9 +14,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDS = (
-    "v32-asm", "v35-slim/benchmark", "v31-trim", "v30-chacha", "v29-p256",
-    "v33-portable", "v28-chapoly", "v35-slim/posix-small", "v27-onecurve",
-    "v26-genk",
+    "v32-asm", "v35-slim/benchmark", "v31-trim", "v36-lean/benchmark",
+    "v30-chacha", "v29-p256", "v33-portable", "v28-chapoly",
+    "v35-slim/posix-small", "v27-onecurve",
 )
 
 
