@@ -159,6 +159,10 @@ test-all-sshpass:
     @echo "Testing all versions with real SSH client..."
     @./test_ssh_versions_final.sh
 
+# Peak server data RAM across the ten smallest builds (Linux x86-64, port 2222)
+ram-report:
+    @python3 tests/measure_ram.py
+
 # Show binary sizes for all versions
 size-report:
     @echo "======================================"
