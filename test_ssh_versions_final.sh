@@ -35,6 +35,7 @@ VERSIONS=(
     "v31-trim:v30-chacha trimmed by 669 bytes"
     "v32-asm:Smallest overall: v31-trim's server in hand-written assembly"
     "v33-portable:Portable: the same server with an ISO C99 core"
+    "v37-stream:Portable streaming core in 1.5 KiB of static RAM"
 )
 
 # Stats

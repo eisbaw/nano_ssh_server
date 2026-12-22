@@ -4,6 +4,14 @@ A minimal SSH-2.0 server intended for microcontrollers. Speaks enough of the
 protocol to authenticate a user and emit a single message ("Hello World"), then
 disconnects. Designed for size, not security.
 
+For the least RAM, see [v37-stream](v37-stream/optimization_log.txt). Its
+portable C99 core uses **1,532 bytes of static RAM**. Packets can be up to
+35,000 bytes long; after the client's KEXINIT, payloads can be up to 272.
+It needs no floating point, libm or setjmp.
+Linked for a Cortex-M3 with newlib-nano, it takes **3,878 bytes of flash**
+versus 11,156 for v36 (`just mcu-size`). On x86-64, which has hardware
+double precision, its object is 239 bytes larger than v36's.
+
 For a balance of code size and RAM, start with [v36-lean](v36-lean/optimization_log.txt).
 Its portable C99 core uses **5,817 bytes of static RAM** with the same
 4,092-byte packet limit as v35. The [low-RAM build](#code-size-and-ram)
@@ -32,6 +40,9 @@ These are core object sizes. The executable uses the C POSIX adapter.
 ```bash
 nix-shell                       # enters dev environment
 just build v32-asm              # smallest: 2,393 bytes, fully static
+just build v37-stream           # portable POSIX server, 1.5 KiB static RAM
+just compare-stream             # code and static RAM for both v36 profiles and v37
+just mcu-size                   # linked Cortex-M flash and RAM for v35, v36 and v37
 just build v36-lean             # portable POSIX server
 just compare-lean               # code and static RAM for v35 and both v36 profiles
 just benchmark-lean             # optional 3,473-byte Linux x86-64 image
@@ -42,7 +53,8 @@ ssh -p 2222 user@localhost      # password: password123
 ```
 
 For a different platform, [nanossh.h](v36-lean/nanossh.h) describes the
-three functions the core needs for I/O and randomness. On platforms without
+three functions the core needs for I/O and randomness ([v37's](v37-stream/nanossh.h)
+is the same interface). On platforms without
 double precision or an accurate square root, see the integer-only versions above.
 
 Outside Nix: `apt install gcc make just openssh-client sshpass libsodium-dev`.
@@ -59,8 +71,10 @@ and constants for 1,421 fewer bytes of static RAM in the portable core.
 | v35-slim | 3,416 | 7,238 | 4,092 | 4,092 |
 | v36-lean | 3,603 | 5,817 | 4,092 | 4,092 |
 | v36-lean low RAM | 3,611 | 3,149 | 4,092 | 1,400 |
+| v37-stream | 3,842 | 1,532 | 35,000 | 35,000, payload ≤ 272 |
 
-Run `just compare-lean` to build all three objects with identical GCC
+Run `just compare-lean` (v35 and both v36 profiles) or `just compare-stream`
+(both v36 profiles and v37) to build the objects with identical GCC
 size flags. On x86-64 with GCC 14.2, code plus constants counts
 `text + data`, and static RAM counts `data + bss`. Initialized data
 needs space in both. Budget separately for the stack, platform adapter
@@ -70,6 +84,34 @@ Use `make -C v36-lean low-ram` when the client can keep later packets
 within 1,400 bytes. A larger packet in the buffered phase ends the
 connection. The default retains the full limit. See the [build notes](v36-lean/optimization_log.txt)
 for the workspace layout, compiler requirements and tests.
+
+v37 buffers nothing that can be streamed. It receives a byte at a time.
+Poly1305 and the exchange hash take each byte as it arrives, so padding
+of any length passes through a 304-byte packet buffer. Payloads over 272
+bytes are refused after the initial KEXINIT, which is only hashed. The
+largest payload the server parses is 55 bytes. Packets are sent whole.
+SHA-256 is incremental, and its constants are computed in integers for
+each block: 45 µs per block on x86-64 versus 0.27 µs for v36, about 2 ms
+for the 43 blocks of a login. The limit of 35,000 is `NANOSSH_MAXPKT`, a liveness check
+that costs no RAM.
+
+The object sizes above leave out what the core pulls from the runtime.
+On a Cortex-M without a double-precision FPU, v35 and v36 also need
+soft-float arithmetic and `sqrt` for their SHA constants. Their default
+`setjmp` (a platform can replace it) brings in about 3.7 KB of the ARM
+exception unwinder from newlib-nano.
+`just mcu-size` links each core into the same image and subtracts an
+empty core (arm-none-eabi-gcc 13.2, newlib-nano, `-Os`, `--gc-sections`).
+
+| Linked image (B) | M0+ flash | M3 flash | M4 flash | M7 flash | Static RAM |
+|---|---:|---:|---:|---:|---:|
+| v35-slim | 12,844 | 10,968 | 11,016 | 11,040 | 7,288 |
+| v36-lean | 12,988 | 11,156 | 11,200 | 11,228 | 5,856 |
+| v37-stream | 3,998 | 3,878 | 3,934 | 3,962 | 1,532 |
+
+With an FPv5-D16 FPU, v36 on the M7 drops to 8,225 bytes and v37 is
+unchanged. The worst-case stack from `nanossh_serve` is 248 bytes on the
+M3 (v36: 256) and 336 on the M0+ (v36: 288).
 
 ## Versions
 
@@ -83,10 +125,12 @@ smallest first. Run `just size-report` to check binary sizes.
 | v35-slim     |   3,290 | 3.2 KB |                  24 | static, no libc        | Optional benchmark with v33 Linux adapter, C99 core and hardware sqrt |
 | v31-trim     |   3,426 | 3.3 KB |                  32 | static, no libc        | Shorter channel phase, string-instruction copies, data in place |
 | v36-lean     |   3,473 | 3.4 KB |                  20 | static, no libc        | Streaming KEXINIT, shared SHA and packet storage, v33 Linux adapter |
+| v37-stream   |   3,917 | 3.8 KB |                  20 | static, no libc        | Streaming receive, incremental SHA without float, 1.5 KiB static RAM |
 | v30-chacha   |   4,095 | 4.0 KB |                  24 | static, no libc        | Shared ChaCha20 add/XOR/rotate step |
 | v29-p256     |   4,118 | 4.0 KB |                  28 | static, no libc        | P-256 key exchange and host key on one modular multiplier |
 | v33-portable |   4,124 | 4.0 KB |                  28 | static, no libc        | Portable: the same server with an ISO C99 core, no assembly or extensions in it |
 | v28-chapoly  |   7,975 | 7.8 KB |                  28 | static, no libc        | chacha20-poly1305 on the Ed25519 field arithmetic |
+| v37-stream (POSIX) | 8,216 | 8.0 KB |                 92 | dynamic, glibc      | v37 C99 core and POSIX adapter with GNU ELF size options |
 | v35-slim (POSIX) | 8,240 | 8.0 KB |                 104 | dynamic, glibc      | C99 core and POSIX adapter with GNU ELF size options |
 | v27-onecurve |   9,946 | 9.7 KB |                  24 | static, no libc        | One Curve25519 implementation for KEX and signing |
 | v26-genk     |  12,074 |  12 KB |                   — | static, no libc        | v25-pack + generated SHA/Ed25519 constants + ELF golf |
@@ -103,7 +147,7 @@ smallest first. Run `just size-report` to check binary sizes.
 | v0-vanilla   | 118,496 | 115 KB |                   — | dynamic, libsodium+SSL | Baseline reference, readable code    |
 
 **Peak data RAM** is the highest sampled value of `Anonymous` in the
-server’s `/proc/PID/smaps_rollup` across ten fresh starts for each of the ten smallest entries.
+server’s `/proc/PID/smaps_rollup` across ten fresh starts for each of the twelve smallest entries.
 [The script](tests/measure_ram.py) samples about every millisecond from
 startup through two successful OpenSSH logins. Some versions switch
 stacks after the first connection. A dash means unmeasured.
@@ -123,6 +167,13 @@ The v36 row measures `v36-lean/benchmark/nano_ssh_server` at the full
 packet limit. It uses 183 more file bytes than v35 and peaked at 20 KiB
 versus 24 KiB in this run. Both static benchmarks use v33’s existing
 Linux x86-64 assembly adapter. The v36 POSIX size build is 8,240 bytes.
+
+The two v37 rows were measured on another host (Ubuntu 24.04: GCC 14.2,
+binutils 2.42, glibc 2.39, OpenSSH 9.6p1). There, 30 starts of each
+static benchmark peaked at 20 KiB for both v36 and v37, with medians of
+16 and 12 KiB. Ten starts of each POSIX size build peaked at 96 KiB for
+v35 and v36 and 92 KiB for v37. Page granularity hides most of the
+4,285-byte difference in static RAM, which is what matters on an MCU.
 
 For the two v35 rows, measure `v35-slim/benchmark/nano_ssh_server`
 and `v35-slim/posix-small/nano_ssh_server` respectively. Run
@@ -407,6 +458,8 @@ just test-crypto                # P-256 versions' crypto core vs Python referenc
 just test-asm                   # v32-asm's routines vs Python references
 just test-portable              # v33-portable's core vs the same references, also under ASan + UBSan
 just test-compact               # v34 C99 core, handshake boundaries, sanitizers and OpenSSH
+just test-stream                # v37 core, streaming receive, all builds, sanitizers, valgrind
+just test-stream-cross          # ... and on big-endian and 32-bit targets under qemu (large download)
 just test-lean                  # v36 portable, low RAM, static, POSIX size build and sanitizers
 just test-slim                  # v35 POSIX, crypto, sanitizers and OpenSSH
 just test-slim-posix-small      # OpenSSH and probes against the small POSIX build
@@ -447,6 +500,7 @@ nano_ssh_server/
 ├── v34-compact/       portable core with a shared packet and transcript buffer
 ├── v35-slim/          C99 core with optional Linux x86-64 size benchmark
 ├── v36-lean/          C99 core with streamed key exchange and shared storage
+├── v37-stream/        C99 core streaming every received byte, 1.5 KiB static RAM
 ├── v23-*/             other size experiments (debug-strip, chacha, nolibc, etc.)
 ├── v{8,9,11..15}-*/   intermediate optimization steps (all working)
 ├── docs/              RFC summaries and implementation notes
@@ -460,12 +514,12 @@ nano_ssh_server/
 
 ## Status
 
-Nineteen production versions are validated end-to-end against a real
+Twenty production versions are validated end-to-end against a real
 OpenSSH client on every commit: `v0-vanilla`, `v17-from14`, `v17-static2`,
 `v19-donna`, `v20-opt`, `v21-static`, `v22-c25519`, `v22-static`,
 `v23-scratch`, `v23-min`, `v25-pack`, `v26-genk`, `v27-onecurve`,
 `v28-chapoly`, `v29-p256`, `v30-chacha`, `v31-trim`, `v32-asm`,
-`v33-portable`.
+`v33-portable`, `v37-stream`.
 The intermediate `v8`–`v15` and the other `v23-*` size experiments
 (debug-strip, chacha20-poly1305, nolibc, musl-static debug-strip, sstrip) also
 build and pass; they document the step-by-step size progression.

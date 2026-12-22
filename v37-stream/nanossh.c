@@ -75,9 +75,10 @@ enum { D, X2, Y2, T0, K, ZERO, X1, Y1, Z1, SX, SY, SZ, T1, T2, T3 };
 /* Repeated substrings in the three moduli and SSH messages. Bytes
  * 0xcb..0xe5 are absent from these literals. A byte in this range
  * copies 3..29 bytes from the distance in the next byte. Copying
- * forwards from distance one repeats a single byte. */
+ * forwards from distance one repeats a single byte; from distance zero
+ * it leaves the bytes as they are, zeros (BSS) when unpack() runs. */
 #define COPY(length, distance) (0xc8 + (length)), (distance)
-#define Z(n) 0, COPY((n) - 1, 1)
+#define Z(n) COPY(n, 0)
 #define FF(n) 255, COPY((n) - 1, 1)
 #define KEXINIT_LEN 165
 #define KS_LEN 108
@@ -555,12 +556,14 @@ static void sha_final(uint8_t *out)
 
 /* What a connection carries from packet to packet: packets sent, which
  * is also packets received when one is (the two sides take turns); how
- * many of the next bytes read go into the hash; and whether Poly1305
- * takes the bytes that pass.  One array, so one store clears it. */
-static uint32_t link[3];
+ * many of the next bytes read go into the hash; whether Poly1305 takes
+ * the bytes that pass; and whether the connection has failed.  One
+ * array, so one store clears it. */
+static uint32_t link[4];
 #define seq link[0]
 #define tee link[1]
 #define mac link[2]
+#define dead link[3]
 
 /* XOR the len bytes at buf with the keystream of key from block ctr. */
 static void chacha(uint8_t *buf, size_t len, uint32_t ctr, const uint8_t *key)
@@ -714,11 +717,29 @@ static uint8_t pkt[PKT];
  * uses only X2, Y2, K and T0. */
 #define keys W(X1)
 
-/* Write (out = 1) or read one byte; 0 if the connection failed. */
-static int io(unsigned out, uint8_t *b)
+/* Write n bytes, as few calls as the platform needs: whole packets, not
+ * bytes, go on the wire.  After a failure, now or before, nothing more
+ * is written - so nothing reaches a peer that has gone (where that would
+ * raise SIGPIPE, say) - and nothing more is read. */
+static void tx(const uint8_t *b, size_t n)
 {
-	if ((out ? net_write(b, 1) : net_read(b, 1)) <= 0)
+	int r;
+
+	for (; n; b += r, n -= (unsigned)r)
+		if (dead || (r = net_write(b, (unsigned)n)) <= 0) {
+			dead = 1;
+			return;
+		}
+}
+
+/* Read one byte, which Poly1305 and the hash take if they are on; 0 if
+ * the connection failed, now or before. */
+static int rx(uint8_t *b)
+{
+	if (dead || net_read(b, 1) <= 0) {
+		dead = 1;
 		return 0;
+	}
 	if (mac)
 		poly_byte(*b);
 	if (tee) {
@@ -728,39 +749,65 @@ static int io(unsigned out, uint8_t *b)
 	return 1;
 }
 
-/*
- * Move one packet a byte at a time.  Sending (out = 1), the packet at pkt
- * is complete - length, padding and, once the keys are in use,
- * encryption - and n is its length.  Receiving, n starts at 1 so that the
- * length word and the padding length come in first; the first CAP bytes
- * stay at pkt and the rest pass through the byte behind them.  The
- * first packet received, the client's KEXINIT, goes into the exchange
- * hash as a string as it arrives.  With the keys in use Poly1305 takes
- * every byte, and the tag follows in the last 16 bytes of the buffer; a
- * received one is checked before anything is decrypted, and only what
- * is kept is.  Returns the payload length received if it is at most
- * KEEP, 0 if not or if the connection failed.
- */
-static size_t move(unsigned out, uint32_t n)
+/* Send the packet whose payload, n bytes, is at PAY.  The length is the
+ * smallest that leaves 4 bytes of padding and makes what is encrypted -
+ * everything before the keys are in use, when nothing is, and all but the
+ * length after - a multiple of 8.  The first three packets (KEXINIT, the
+ * key exchange reply, NEWKEYS) go out in the clear, the rest encrypted
+ * and followed by the tag. */
+static void send_packet(size_t n)
 {
-	uint8_t *key = keys + 2 * FE * out;
-	uint32_t off;
+	unsigned a = seq < 3 ? 4 : 0;
+	uint32_t pktlen = (((uint32_t)n + 12 + a) & ~(uint32_t)7) - a;
+	size_t total = 4 + pktlen, i;
+
+	put32(pkt, pktlen);
+	pkt[4] = (uint8_t)(pktlen - 1 - n);
+	/* Clear all 4..11 possible padding bytes in one fixed-size store.
+	 * Only the selected padding is sent. The tag overwrites any excess. */
+	memset(PAY + n, 0, 11);
+	if (!a) {
+		chacha(pkt + 4, pktlen, 1, keys + 2 * FE);
+		chacha(pkt, 4, 0, keys + 3 * FE);
+		mac_start(keys + 2 * FE);
+		for (i = 0; i < total; i++)
+			poly_byte(pkt[i]);
+		poly_end(pkt + total);
+		total += 16;
+	}
+	tx(pkt, total);
+	seq++;
+}
+
+/*
+ * Receive a packet a byte at a time.  n starts at 1, so that the length
+ * word and the padding length come in first; the first CAP bytes stay at
+ * pkt and the rest pass through the byte behind them.  The first packet,
+ * the client's KEXINIT, goes into the exchange hash as a string as it
+ * arrives.  With the keys in use Poly1305 takes every byte and the tag
+ * follows, into the last 16 bytes of the buffer; it is checked before
+ * anything is decrypted, and only what is kept is.  Returns the payload
+ * length, or 0 if the packet is refused or the connection failed, which
+ * ends the connection.
+ */
+static size_t recv_packet(void)
+{
+	uint32_t n = 1, off;
 
 	mac = seq >= 3;
 	if (mac)
-		mac_start(key);
+		mac_start(keys);
 	for (off = 0; off < 4 + n; off++) {
-		/* the length: encrypted before it goes, decrypted when in */
-		if (mac && off == 4 - 4 * out)
-			chacha(pkt, 4, 0, key + FE);
-		if (off == 4 && !out) {
+		if (off == 4) {
+			if (mac)
+				chacha(pkt, 4, 0, keys + FE);
 			n = get32(pkt);
 			if (n - 8 > NANOSSH_MAXPKT - 8)
-				return 0;
+				goto refuse;
 		}
-		if (!io(out, pkt + (out || off < CAP ? off : CAP)))
+		if (!rx(pkt + (off < CAP ? off : CAP)))
 			return 0;
-		if (off == 4 && !seq && !out) {
+		if (off == 4 && !seq) {
 			tee = n - 1 - pkt[4];
 			put32(pkt, tee);
 			sha_update(pkt, 4);
@@ -768,46 +815,22 @@ static size_t move(unsigned out, uint32_t n)
 	}
 	if (mac) {
 		mac = 0;
-		if (out)
-			poly_end(pkt + CAP);
 		for (off = CAP; off < PKT; off++)
-			if (!io(out, pkt + off))
+			if (!rx(pkt + off))
 				return 0;
-		if (!out) {
-			if (poly_end(pkt + CAP))
-				return 0;
-			chacha(pkt + 4, CAP - 4, 1, key);
-		}
+		if (poly_end(pkt + CAP))
+			goto refuse;
+		chacha(pkt + 4, CAP - 4, 1, keys);
 	}
-	seq += out;
 	n -= 1 + pkt[4];
-	return n > KEEP ? 0 : n;
-}
-
-/* Send the packet whose payload, n bytes, is at PAY.  The length is the
- * smallest that leaves 4 bytes of padding and makes what is encrypted -
- * everything before the keys are in use, when nothing is, and all but the
- * length after - a multiple of 8.  The first three packets (KEXINIT, the
- * key exchange reply, NEWKEYS) go out in the clear, the rest encrypted.
- * A failed write shows up as a failed read. */
-static void send_packet(size_t n)
-{
-	unsigned a = seq < 3 ? 4 : 0;
-	uint32_t pktlen = (((uint32_t)n + 12 + a) & ~(uint32_t)7) - a;
-
-	put32(pkt, pktlen);
-	pkt[4] = (uint8_t)(pktlen - 1 - n);
-	/* Clear all 4..11 possible padding bytes in one fixed-size store.
-	 * Only the selected padding is sent. */
-	memset(PAY + n, 0, 11);
-	if (!a)
-		chacha(pkt + 4, pktlen, 1, keys + 2 * FE);
-	move(1, pktlen);
-}
-
-static size_t recv_packet(void)
-{
-	return move(0, 1);
+	/* A longer payload is refused, except the client's KEXINIT, which
+	 * has gone into the hash and is not looked at again. */
+	if (n > KEEP && seq) {
+refuse:
+		dead = 1;
+		return 0;
+	}
+	return n;
 }
 
 /* Write the 32-byte number at d as an mpint at b; returns its end.
@@ -850,11 +873,10 @@ static void serve(void)
 	/* Version exchange.  V_C is the client's line without its CR LF;
 	 * the line is at most 255 bytes.  (A line with no CR in front of
 	 * the LF, or of one byte, gives a V_C the client disagrees with.) */
-	for (i = 4; i < VERSION_LEN; i++)
-		io(1, (uint8_t *)version + i);
+	tx(version + 4, 17);
 	p = pkt + 4;
 	do {
-		if (p == pkt + 4 + 255 || !io(0, p))
+		if (p == pkt + 4 + 255 || !rx(p))
 			return;
 	} while (*p++ != '\n');
 	p -= 2;
@@ -927,15 +949,15 @@ static void serve(void)
 	/* NEWKEYS: the client's arrives as soon as it has our reply, and
 	 * being a bare type byte it is sent straight back.  (From here on
 	 * each packet is taken for what the protocol says comes next; a
-	 * client that sends something else gets nowhere.) */
-	if (!recv_packet())
-		return;
+	 * client that sends something else gets nowhere.  A packet refused
+	 * or a connection failed stops all I/O, so the steps that follow
+	 * need not check: they run out without reading or writing, up to
+	 * the loop below.) */
+	recv_packet();
 	send_packet(1);
 
 	/* SERVICE_REQUEST -> SERVICE_ACCEPT: the same payload, type + 1 */
 	n = recv_packet();
-	if (!n)
-		return;
 	PAY[0]++;
 	send_packet(n);
 
@@ -974,7 +996,7 @@ static void serve(void)
 
 	/* Then read and drop whatever the client still sends until it
 	 * closes the connection: closing first could cost it the data. */
-	while (io(0, pkt))
+	while (rx(pkt))
 		;
 }
 

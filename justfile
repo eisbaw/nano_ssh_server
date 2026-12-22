@@ -158,6 +158,33 @@ test-lean:
 test-portable-cross:
     @bash v33-portable/test_cross.sh
 
+# Code and static RAM of v36 (both profiles) and v37 with identical flags
+compare-stream:
+    @make -C v37-stream compare
+
+# Linked Cortex-M flash and RAM of v35, v36 and v37 (arm-none-eabi-gcc: nix-shell v37-stream/mcu.nix)
+mcu-size:
+    @make -C v37-stream mcu-size
+
+# Optional Linux x86-64 static benchmark of v37
+benchmark-stream:
+    @make -C v37-stream benchmark
+
+# v37 core checks, OpenSSH logins and probes, ASan + UBSan, valgrind
+test-stream-core:
+    @make -C v37-stream test
+    @make -C v37-stream sanitize
+    @make -C v37-stream valgrind
+
+# All v37 suites, including the benchmark and posix-small images (ports 2222 and 2223)
+test-stream: test-stream-core
+    @make -C v37-stream test-benchmark
+    @make -C v37-stream test-posix-small
+
+# Test v37 on big-endian and 32-bit targets under qemu (v33-portable/cross.nix; large download)
+test-stream-cross:
+    @make -C v37-stream cross
+
 # Connect to running server with SSH client (run in separate terminal)
 connect:
     @echo "Connecting to SSH server on port 2222..."
@@ -175,7 +202,7 @@ test-all-sshpass:
     @echo "Testing all versions with real SSH client..."
     @./test_ssh_versions_final.sh
 
-# Peak server data RAM across the ten smallest builds (Linux x86-64, port 2222)
+# Peak server data RAM across the twelve smallest builds (Linux x86-64, port 2222)
 ram-report:
     @python3 tests/measure_ram.py
 
@@ -186,7 +213,7 @@ size-report:
     @echo "======================================"
     @printf "%-20s %15s %15s\n" "Version" "Size (bytes)" "Size (KB)"
     @echo "--------------------------------------"
-    @for dir in v*-*/ v35-slim/benchmark/ v35-slim/posix-small/ v36-lean/benchmark/ v36-lean/posix-small/ v36-lean/low-ram/; do \
+    @for dir in v*-*/ v35-slim/benchmark/ v35-slim/posix-small/ v36-lean/benchmark/ v36-lean/posix-small/ v36-lean/low-ram/ v37-stream/benchmark/ v37-stream/posix-small/; do \
         if [ -f "$dir/nano_ssh_server" ]; then \
             version=${dir%/}; \
             size=$(stat -c%s "$dir/nano_ssh_server" 2>/dev/null || stat -f%z "$dir/nano_ssh_server" 2>/dev/null); \

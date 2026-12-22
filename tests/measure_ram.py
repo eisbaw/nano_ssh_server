@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Measure peak resident anonymous RAM for the ten smallest README builds.
+"""Measure peak resident anonymous RAM for the twelve smallest README builds,
+or for the builds named on the command line.
 
 Run on an isolated Linux x86-64 test machine with port 2222 free. The
 servers bind all interfaces. Only the server process is measured.
@@ -15,8 +16,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 BUILDS = (
     "v32-asm", "v35-slim/benchmark", "v31-trim", "v36-lean/benchmark",
-    "v30-chacha", "v29-p256", "v33-portable", "v28-chapoly",
-    "v35-slim/posix-small", "v27-onecurve",
+    "v37-stream/benchmark", "v30-chacha", "v29-p256", "v33-portable",
+    "v28-chapoly", "v37-stream/posix-small", "v35-slim/posix-small",
+    "v27-onecurve",
 )
 
 
@@ -89,6 +91,8 @@ def trial(exe, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("builds", nargs="*", default=BUILDS,
+                        help="builds to measure, e.g. v37-stream/benchmark")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -99,7 +103,7 @@ def main():
         env = dict(os.environ, SSH_ASKPASS=str(ask), SSH_ASKPASS_REQUIRE="force",
                    DISPLAY=":0")
         print("Build                    File bytes   Peak KiB   Individual peaks (KiB)")
-        for name in BUILDS:
+        for name in args.builds:
             exe = build(name)
             peaks = [trial(exe, env) for _ in range(args.runs)]
             print(f"{name:25} {exe.stat().st_size:9} {max(peaks):10}   {peaks}",
