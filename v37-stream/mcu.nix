@@ -10,5 +10,7 @@ let
     sha256 = "17srzd2vif6if6mq6k5prd2kw7zhfnh6bg8ywgz28xj99rvgg4xz";
   }) {};
 in pkgs.mkShell {
-  buildInputs = [ pkgs.gcc-arm-embedded pkgs.gnumake ];
+  # ARM's 13.3.rel1 binaries: the same GCC major version as the published
+  # numbers (13.2.1), where the default gcc-arm-embedded is 12.3.rel1.
+  buildInputs = [ pkgs.gcc-arm-embedded-13 pkgs.gnumake ];
 }

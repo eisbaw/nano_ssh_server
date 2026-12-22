@@ -185,6 +185,9 @@ These numbers come from Ubuntu 24.04 packages (GCC 14.2, binutils 2.42,
 arm-none-eabi-gcc 13.2.1 with newlib 4.4, OpenSSH 9.6p1, qemu-user 8.2)
 because nixpkgs could not be fetched from the build host.  The x86-64
 object sizes match the published v35/v36 numbers byte for byte with the
-NOHARDEN flags; mcu.nix pins the ARM toolchain for "make mcu-size".
+NOHARDEN flags.  mcu.nix provides nixpkgs' gcc-arm-embedded-13 (ARM's
+13.3.rel1 binaries) at the shell.nix pin for "make mcu-size"; checked
+against that nixpkgs revision but not run here, so expect its numbers
+to differ a little from the 13.2.1 ones above.
 As in v33-v36 this is a demonstration server: fixed credentials, no peer
 point validation.
