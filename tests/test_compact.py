@@ -47,7 +47,7 @@ def check(argv, version_name="v34-compact"):
     auth = (b"2" + string(b"user") + string(b"ssh-connection") +
             string(b"password") + b"\0" + string(b"password123"))
     # v35 and v36 use the final '3' (0x33) of the password as USERAUTH_FAILURE.
-    failure = string(b"password") + b"\0" if version_name in ("v35-slim", "v36-lean") else b""
+    failure = string(b"password") + b"\0" if version_name in ("v35-slim", "v36-lean", "v37-stream") else b""
     session = (b"\x11\x5b" + bytes(8) + u32(32768) + u32(16384) +
                b"\x16\x5e" + bytes(4) + string(b"Hello World\r\n") +
                b"\x05\x61" + bytes(4))
@@ -91,11 +91,16 @@ def check(argv, version_name="v34-compact"):
     prefix = b"H" + ident + b"\r\n" + plain(ic, 4)
     check_signature(ic, prefix)
 
-    if version_name == "v36-lean":
-        # 280 bytes precede the KEXINIT payload. End one byte before,
+    if version_name in ("v36-lean", "v37-stream"):
+        # v36: 280 bytes precede the KEXINIT payload. End one byte before,
         # on and one byte after a 320-byte chunk boundary, with as
         # much padding as fits while keeping the wire length aligned.
-        for n in (359, 360, 361):
+        # v37 streams the packet through a 304-byte buffer whose first
+        # 288 bytes are kept: end the payload around those boundaries.
+        lengths = (359, 360, 361)
+        if version_name == "v37-stream":
+            lengths += (282, 283, 284, 298, 299, 300, 315, 316, 317)
+        for n in lengths:
             data = kex.ljust(n, b"\0")
             pad = 255 - ((5 + n + 255) % 8)
             check_signature(data, b"H" + ident + b"\r\n" + plain(data, pad))
