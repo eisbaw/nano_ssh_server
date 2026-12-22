@@ -8,7 +8,8 @@
  * alignment or the signedness of char, uses uint64_t, uses no heap and
  * keeps persistent state in static storage, about 1.5 KiB, one
  * connection at a time.  Packets of any length up to NANOSSH_MAXPKT
- * pass through it.
+ * pass through it; after the client's KEXINIT, a payload of more than
+ * 272 bytes (the longest the server parses is 55) ends the connection.
  *
  * To port it, write net_read(), net_write() and rng_bytes() for your
  * network stack and random number generator (../v35-slim/net_posix.c
@@ -58,8 +59,8 @@ void nanossh_serve(void);
 int net_read(uint8_t *buf, unsigned n);
 
 /* Write up to n bytes (n > 0) of buf to the connection.  Returns how many
- * were written; 0 or a negative value ends the write, and the next read
- * ends nanossh_serve(). */
+ * were written; 0 or a negative value ends the connection: from then on
+ * nanossh_serve() neither reads nor writes, and returns. */
 int net_write(const uint8_t *buf, unsigned n);
 
 /* Fill buf with n bytes (at most 32) from a cryptographically secure

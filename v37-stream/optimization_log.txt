@@ -1,0 +1,190 @@
+v37-stream - v36's server in 1.5 KiB of static RAM, without floating point
+==========================================================================
+
+Same protocol as v33-v36 (ecdh-sha2-nistp256, ecdsa-sha2-nistp256,
+chacha20-poly1305@openssh.com, password auth, one session that prints
+"Hello World"), same byte-serial field interpreter, same packed templates.
+What changed is how bytes move: nothing is buffered that can be streamed.
+
+Portable core, x86-64 GCC 14.2
+------------------------------
+
+"make -C v37-stream compare" (v35 from "just compare-lean"); same flags,
+distribution hardening off (NOHARDEN in the Makefile), which reproduces
+the published v35/v36 numbers exactly.
+
+                         text   data    bss   code + constants   static RAM
+v35-slim                 3395     21   7217               3416         7238
+v36-lean                 3582     21   5796               3603         5817
+v36-lean low RAM         3590     21   3128               3611         3149
+v37-stream               3842      0   1532               3842         1532
+
+Static RAM -74% against v36, -51% against its low-RAM build. Limits
+differ: v36 takes packets up to 4,092 bytes (low RAM: 1,400 after the
+KEXINIT); v37 takes any packet_length up to 35,000 but, after the
+KEXINIT, payloads only up to 272 bytes (it parses at most 55). Code and
+constants +239 bytes (+6.6%) on x86-64: the object grows. That is not
+the whole story on a target without double precision, below.
+
+Linked Cortex-M images
+----------------------
+
+"make -C v37-stream mcu-size" (mcu_size.sh): an image with the core
+minus the same image with an empty core, arm-none-eabi-gcc 13.2,
+newlib-nano, -Os, --gc-sections. Unlike the object sizes, this counts
+what the core pulls in from libgcc and the C library.
+
+    flash (B)          M0+      M3      M4      M7    M7 + FPv5-D16
+    v35-slim        12,844  10,968  11,016  11,040        -
+    v36-lean        12,988  11,156  11,200  11,228      8,225
+    v37-stream       3,998   3,878   3,934   3,962      3,962
+
+    static RAM (B)  v35 7,288   v36 5,856 (5,773 with FPv5-D16)   v37 1,532
+
+v36's objects are smaller than v37's here too (M3 3,425 vs 3,544, M0+
+3,273 vs 3,710), but its images carry about 3.9 KB of soft-float double
+arithmetic (add, sub, mul, div, sqrt, conversions) for the SHA
+constants, and its default setjmp (NANOSSH_SETJMP; a platform can supply
+its own), whose newlib-nano object references the ARM exception unwinder
+through its unwind table entry: another 3.7 KB.  A double-precision FPU
+(M7 with FPv5-D16) removes the soft-float part, not the unwinder.  v37
+needs memcpy and memset and nothing else (on M0+ also libgcc's 64-bit
+multiply).
+
+Static RAM, v37
+---------------
+
+    1,100  slot file: 15 field elements + constants (unchanged from v36)
+      304  pkt: every packet sent, and the first 288 bytes of every
+           packet received; the tag goes in the last 16
+       64  SHA-256 block, which the message schedule overwrites in place
+       32  SHA-256 state
+       16  link: sequence number, hash tee count, MAC on, dead latch
+        4  bytes hashed            4  Poly1305 block fill
+    -----
+    1,524  + alignment = 1,528 (Thumb), 1,532 (x86-64)
+
+v36 kept a 1,456..4,124-byte arena (SHA working set, transcript chunk,
+packets), a 288-byte SHA constant table, a 32-byte digest state and a
+setjmp buffer. v37 keeps none of them:
+
+  * Receive is a byte at a time.  Poly1305 takes each byte as it
+    arrives; the client KEXINIT, at sequence 0, goes into the exchange
+    hash as it arrives (its length word is rewritten to the payload
+    length, then the payload streams through the hash).  Bytes past 288
+    land on one spare byte; the tag is read into the last 16 bytes and
+    checked before anything is decrypted.  Padding of any length streams
+    through, so packet_length is bounded only by NANOSSH_MAXPKT (35,000,
+    configurable), a liveness check.  A payload over 272 bytes is
+    refused (connection ends), except the KEXINIT, which is only hashed.
+    The longest payload the server parses is 55 bytes.
+  * Send builds the packet whole in the same 304 bytes (the largest is
+    the 296-byte key exchange reply) and writes it with one call.
+  * SHA-256 is incremental: 64-byte block, rolling 16-word schedule.  The
+    exchange hash stays open across packet I/O and curve arithmetic.
+  * SHA-256 constants are computed per block, in integers: the next prime
+    by trial division by subtraction, then the fractional part of its
+    square or cube root by bisection in Q4.60 fixed point with a 64x64
+    high-half multiply.  No float, no libm, no division, no table.  The
+    truncated products keep y^e within 1.5 * 2^-52 of the truth; the
+    closest of the 72 roots to a 2^-32 boundary is sqrt(5), 0.0055 * 2^-32
+    away, so all 72 words are exact.  The tests compare all 72 with
+    FIPS 180-4.
+  * No setjmp: any failure (short read, refused packet, bad tag, failed
+    write) sets a latch, after which no byte is read or written; the
+    protocol steps then run out without I/O.  The latch is what lets the
+    steps after NEWKEYS skip their checks.
+  * K + n is folded into the K slot (start_prog adds n mod 2^256,
+    affine_prog subtracts it back): one slot fewer.
+  * The version string is const (rodata, not data).
+
+Costs
+-----
+
+  * Code: +239 B on x86-64, +119 B on M3, +437 B on M0+ (objects).
+    Streaming receive with Poly1305 a byte at a time and the incremental
+    hash take more code than v36's buffered paths; root() and mulhi()
+    cost 174 B on x86-64 against v36's 288-byte RAM table plus libm.
+  * SHA-256 speed: 45 us per 64-byte block on x86-64 (-Os) against v36's
+    0.27 us, about 165x.  A login with OpenSSH 9.6 hashes 43 blocks, so
+    about 2 ms against ~440 ms for the login.  Where hashing speed matters, a 288-
+    byte const table in flash is the obvious trade back.
+  * Stack (GCC -fcallgraph-info=su, worst path from nanossh_serve):
+    Cortex-M3 248 B (v36 256), Cortex-M0+ 336 B (v36 288: root's 64-bit
+    arithmetic needs a 144-byte frame without UMULL).  x86-64 benchmark
+    frames: chacha 144, compress 72, sha_final 40, run 40, send_packet
+    32, recv_packet 24, sha_update 24.
+  * Receive makes one net_read call per byte.  Through a socket that is
+    a system call per byte (the POSIX build); an MCU driver reading from
+    a ring buffer does not care.  Sends are whole packets.
+
+Login time, median of 7 OpenSSH logins (x86-64, this host): POSIX builds
+v36 555 ms, v37 437 ms; static benchmarks v36 700 ms, v37 732 ms.
+
+Peak resident anonymous RAM on Linux (tests/measure_ram.py, this host):
+static benchmarks over 30 starts, v36 and v37 both 20 KiB at most, medians
+16 and 12 KiB; POSIX size builds over 10 starts, v35 96, v36 96, v37 92
+KiB.  4 KiB pages hide most of the difference; on an MCU the static RAM
+above is what counts.
+
+How it got here
+---------------
+
+First working version (streaming both ways, one byte per write): 3,787 B
+code, 1,528 B RAM on x86-64.  The final adds 55 bytes for whole-packet
+writes (byte-wise writes raised SIGPIPE through v33's benchmark adapter
+when a probe closed early, and cost a call per byte) and the dead latch,
+which replaced the explicit checks after every step.  Variants measured
+and dropped: a byte-at-a-time SHA primitive, building the KDF input from
+pieces, a template-send helper, a mask-based Poly1305 clamp, % in the
+prime search, a static prime counter, a 312-byte buffer, and an optimal
+LZ parse of the templates (-5 B; not worth a new packer).
+
+Builds and checks
+-----------------
+
+    make -C v37-stream               C99 core + v35's POSIX adapter, no -lm
+    make -C v37-stream posix-small   GNU ELF options: 8,216 bytes (v36 8,240)
+    make -C v37-stream benchmark     static x86-64 image: 3,917 bytes (v36 3,473)
+    make -C v37-stream mcu-size      linked Cortex-M table above
+    just test-stream                 network suites, core checks, ASan+UBSan,
+                                     valgrind
+    just test-stream-cross           s390x, ppc64, armhf, i686 under qemu
+
+tests/test_portable.py --version v37-stream compares the core with Python
+references: all 72 SHA constants, SHA-256 (300 lengths, incremental),
+ChaCha20, Poly1305 fed a byte at a time, the field interpreter, P-256
+keys and signatures, mpint encoding, packets both ways, and a streaming
+receive check: payloads 1..47, 271, 272 and random sizes with padding
+ending around the 288-byte boundary, random and maximum padding, a bit
+flipped in the payload, behind byte 288 and in the tag (each refused),
+and payloads over 272 bytes (refused).  test_compact.py checks failed
+logins produce no output after the failure and handshakes whose
+transcript ends at the SHA block boundaries.  test_probes.py throws
+malformed input at one server process between real OpenSSH logins.
+valgrind (test_valgrind.sh): no errors, no heap block at exit.
+
+Optional Linux x86-64 benchmark
+-------------------------------
+
+Same arrangement as v36 (v33's assembly adapter, x32 data model, one RWX
+segment, 1,024-byte private stack).  3,917 bytes against v36's 3,473: the
+object growth shows up here, with nothing to win back (x86-64 has
+hardware double and sqrt).  Linked .bss 2,627 bytes against v36's 6,699.
+The flags start from v36's; a sweep on v37's source swapped -ffixed-r11
+for -ffixed-r13, dropped -fno-caller-saves, -fno-code-hoisting and
+-fno-tree-dominator-opts, and added -fno-tree-dce, -fno-tree-vrp,
+-fno-if-conversion and -fno-cse-follow-jumps (3,934 bytes with v36's).
+The benchmark tests (OpenSSH logins and test_probes.py on the image)
+are what admitted them.
+
+Toolchain note
+--------------
+
+These numbers come from Ubuntu 24.04 packages (GCC 14.2, binutils 2.42,
+arm-none-eabi-gcc 13.2.1 with newlib 4.4, OpenSSH 9.6p1, qemu-user 8.2)
+because nixpkgs could not be fetched from the build host.  The x86-64
+object sizes match the published v35/v36 numbers byte for byte with the
+NOHARDEN flags; mcu.nix pins the ARM toolchain for "make mcu-size".
+As in v33-v36 this is a demonstration server: fixed credentials, no peer
+point validation.

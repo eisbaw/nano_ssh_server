@@ -1,4 +1,4 @@
-/* tiny.ld - the ELF file around nanossh.c + net_linux_x86_64.c.
+/* tiny.ld - the ELF file around nanossh.c + net_linux_x86_64.c (v37).
  *
  * One loadable segment holding everything, written out as it is: the ELF
  * header and the program header are data in this script, so the linker
@@ -53,11 +53,12 @@ SECTIONS {
         QUAD(_img_end - 0x400001)                       /* 50 p_filesz      */
         LONG(_bss_end - 0x400001) BYTE(0)               /* 58 p_memsz, its
                                                               low 5 bytes   */
-        /* 5d: the core's version string, 0 0 0 15 "SSH-2.0-NanoSSH" CR LF:
+        /* 5d: the core's version string, 0 0 0 15 "SSH-2.0-NanoSSH" CR LF
+         * (const in v37, so .rodata):
          * its three zeros complete p_memsz, the next eight bytes are
          * p_align, which the kernel ignores for an executable, and the
          * last ten lie behind the header */
-        *(.data.version)
+        *(.rodata.version)
         ASSERT(. == 0x72, "version is not 21 bytes");
     } :load
     .text . : SUBALIGN(1) {
@@ -70,11 +71,11 @@ SECTIONS {
     }
     .data   . : SUBALIGN(1) { *(.data*) }
     _img_end = .;
-    /* Keep frequently used data together. The tail of the packet
-     * buffer is only needed when a large packet arrives. */
+    /* Keep frequently used data together: the slots and templates,
+     * the connection state, SHA-256, then the packet buffer. */
     .bss . : {
-        *(.bss.stack) *(.bss.slot) *(.bss.sha_k) *(.bss.seq) *(.bss.lsock)
-        *(.bss.st.*) *(.bss.fm) *(.bss.hashed) *(.bss.arena)
+        *(.bss.stack) *(.bss.slot) *(.bss.link) *(.bss.lsock)
+        *(.bss.st) *(.bss.blk) *(.bss.fm) *(.bss.hashed) *(.bss.pfill) *(.bss.pkt)
         *(.bss*) *(COMMON)
     }
     _bss_end = .;

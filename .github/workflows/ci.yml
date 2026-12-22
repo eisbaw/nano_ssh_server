@@ -66,6 +66,10 @@ jobs:
           nix-shell --run "just test-probes v33-portable"
           nix-shell --run "just test-probes v33-portable nano_ssh_server.posix"
 
+      - name: Check v37-stream (references, streaming receive, logins, probes, ASan + UBSan, valgrind)
+        run: |
+          nix-shell --run "just test-stream-core"
+
       - name: Test all versions
         run: |
           nix-shell --run "just test-all"

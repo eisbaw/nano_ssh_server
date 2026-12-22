@@ -432,6 +432,19 @@ This document tracks all tasks for implementing the world's smallest SSH server 
 
 ## Phase 3: Optimization Iterations
 
+### v37-stream: v36's server in 1.5 KiB of static RAM, no floating point
+- [x] Preserve v33-v36 and create an independent version (portable ISO C99 core)
+- [x] Stream receive a byte at a time: Poly1305 and the KEXINIT hash take bytes as they arrive
+- [x] Make SHA-256 incremental and compute its constants in integers per block (no float, libm or table)
+- [x] Replace setjmp with a latch that stops all I/O after any failure; fold K + n into one slot
+- [x] Static RAM 5,817 -> 1,532 bytes (x86-64 objects); linked Cortex-M flash 11,156 -> 3,878 (M3)
+- [x] Extend the shared tests: streaming receive, tampering, boundary lengths (old versions unchanged)
+- [x] Run core checks and OpenSSH logins on s390x, ppc64, armhf and i686 under qemu
+- [x] Make it clean under ASan + UBSan and valgrind (0 errors, no heap)
+- [x] Verify correct/wrong passwords, malformed input and "Hello World" with real OpenSSH
+- [x] Register v37-stream in the justfile, the sshpass suite and the Nix CI workflow
+- [x] Document the design, costs (x86-64 code +239 bytes, SHA speed) and verification
+
 ### v33-portable: the same server with a portable C core
 - [x] Preserve v31-trim and v32-asm and create an independent version
 - [x] Write the core in strict ISO C99 (no assembly, extensions, byte-order or word-size assumptions)
