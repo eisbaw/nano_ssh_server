@@ -153,10 +153,12 @@ def check(version, cc, ld, iters):
         print(run_checks(version, [build(version, cc, ld, directory)], iters))
 
 
-def run_checks(version, argv, iters):
+def run_checks(version, argv, iters, send_max=None):
     """Drive the test build started by argv through every check; returns
     the summary line.  (tests/test_portable.py uses this for v33-portable,
-    whose test build answers the same requests.)"""
+    whose test build answers the same requests.)  send_max caps the
+    payloads of the packet round trips for a version whose buffer only
+    holds what the server itself sends (v37-stream)."""
     rng = random.Random(0x5eed32)
     t = Target(argv)
     t.start()
@@ -300,8 +302,12 @@ def run_checks(version, argv, iters):
         assert (b2i(out[32:64]), b2i(out[64:])) == ref.pmul(k, ref.G)
 
     acases = 0
-    for n in [1, 2, 3, 4, 5, 11, 12, 13, 17, 55, 165, 300, 4000] + \
-             [rng.randrange(1, 4000) for _ in range(iters // 4)]:
+    sizes = [1, 2, 3, 4, 5, 11, 12, 13, 17, 55, 165, 300, 4000] + \
+        [rng.randrange(1, 4000) for _ in range(iters // 4)]
+    if send_max:
+        sizes = [n for n in sizes if n <= send_max] + [send_max] + \
+            [rng.randrange(1, send_max + 1) for _ in range(iters // 4)]
+    for n in sizes:
         key = rng.randbytes(64)
         seq = rng.choice([3, 4, 5, 255, 256, rng.getrandbits(32)])
         payload = rng.randbytes(n)
@@ -318,6 +324,10 @@ def run_checks(version, argv, iters):
         t.send(req)
         t.recv(len(wire))
         t.send(bytes(bad))
+        if send_max:
+            # A flipped length bit can announce a longer packet, which a
+            # receiver that streams packets of any length waits for.
+            t.p.stdin.close()
         try:
             t.recv(1)
             raise AssertionError(("tampered packet accepted", n, bit))
@@ -326,7 +336,7 @@ def run_checks(version, argv, iters):
         t.start()
         acases += 1
     # before NEWKEYS (sequence numbers 0..2) packets are in the clear
-    for n in [1, 17, 165, 300]:
+    for n in [n for n in (1, 17, 165, 300) if n <= (send_max or n)]:
         payload = rng.randbytes(n)
         seq = rng.randrange(3)
         req = b"A" + bytes(64) + struct.pack("<II", seq, n) + payload
